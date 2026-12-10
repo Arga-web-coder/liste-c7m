@@ -1,0 +1,1 @@
+{"id": "./?liste=envies", "name": "Envies d'achat", "short_name": "Envies d'achat", "start_url": "./#t=envies", "display": "standalone", "background_color": "#f6f7f4", "theme_color": "#ad1457", "icons": [{"src": "icon-envies-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "icon-envies-512.png", "sizes": "512x512", "type": "image/png"}]}

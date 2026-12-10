@@ -7,9 +7,20 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <title>Courses</title>
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" id="mf" href="manifest.webmanifest">
+<script>
+  // Chaque liste a son propre raccourci d'écran d'accueil (nom, icône, adresse de départ).
+  (function () {
+    var m = /(?:^#|&)t=(maison|envies)(?:&|$)/.exec(location.hash);
+    if (m) {
+      document.getElementById("mf").href = "manifest-" + m[1] + ".webmanifest";
+      document.write('<link rel="apple-touch-icon" href="icon-' + m[1] + '-192.png">');
+    }
+  })();
+</script>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+
 <style>
   :root { --bg:#f6f7f4; --card:#fff; --text:#1d1f1c; --muted:#6b7067; --line:#e3e6df; --accent:#2e7d32; --accent-soft:#e3f1e3; --danger:#c62828; }
   @media (prefers-color-scheme: dark) { :root { --bg:#121411; --card:#1d201c; --text:#e9ece6; --muted:#9aa095; --line:#2c3029; --accent:#81c784; --accent-soft:#233323; --danger:#ef9a9a; } }
