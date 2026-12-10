@@ -49,6 +49,9 @@
   .sortable-ghost { opacity:.35; }
   .sortable-chosen { background:var(--accent-soft); }
   dialog select { width:100%; font:inherit; padding:12px 14px; border-radius:14px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  .imp { display:inline-block; font-size:11px; font-weight:800; color:#8a1c1c; background:#fdecea; border-radius:6px; padding:1px 6px; margin-right:6px; vertical-align:2px; }
+  .chk { display:flex; align-items:center; gap:10px; margin-top:14px; font-size:16px; color:var(--text); }
+  .chk input { width:22px; height:22px; accent-color:var(--danger); }
   .total { text-align:right; color:var(--muted); font-size:14px; margin:8px 6px 0; }
   .error { background:#fdecea; color:#8a1c1c; border-radius:12px; padding:12px; margin:12px 0; }
 </style>
@@ -71,6 +74,7 @@
       <input id="editQty" type="text" maxlength="100" placeholder="Ex : 2, 1 kg, bio, marque…">
       <label for="editCat" id="editCatLabel" hidden>Catégorie</label>
       <select id="editCat" hidden></select>
+      <label class="chk" id="editImpRow" hidden><input type="checkbox" id="editImp"> Important (affiché en haut)</label>
       <div class="row">
         <button type="button" class="ghost" id="editCancel">Annuler</button>
         <button type="submit">Enregistrer</button>
@@ -137,6 +141,7 @@
     document.getElementById("editCatLabel").hidden = false;
     document.getElementById("editCatLabel").textContent = K.catLabel;
   }
+  if (kind === "maison") document.getElementById("editImpRow").hidden = false;
   if (K.manual) document.getElementById("tip").textContent = "Touchez pour cocher, ✎ pour modifier, faites glisser ≡ pour changer l'ordre. Astuce : menu ⋮ du navigateur → « Ajouter à l'écran d'accueil ».";
 
   const $ = (id) => document.getElementById(id);
@@ -161,13 +166,16 @@
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 
   let dragging = false;
+  // « Important » : un « ! » devant la pièce (champ aisle), comme dans Lupa.
+  const isImp = (i) => kind === "maison" && (i.aisle || "").startsWith("!");
+  const catOf = (a) => (a || "").startsWith("!") ? a.slice(1) : (a || "");
   const priceIn = (s) => { const m = /(\d[\d\s.]*(?:,\d{1,2})?)\s*(?:€|eur(?:os?)?(?![a-z]))/i.exec(s || ""); if (!m) return null; const v = parseFloat(m[1].replace(/[\s.]/g, "").replace(",", ".")); return isFinite(v) ? v : null; };
 
   function render() {
     if (dragging) return;
     const alive = [...items.values()].filter((i) => !i.deleted);
     const todo = alive.filter((i) => !i.checked).sort(K.manual
-      ? (a, b) => (a.addedAt || 0) - (b.addedAt || 0) || a.name.localeCompare(b.name)
+      ? (a, b) => (isImp(b) - isImp(a)) || (a.addedAt || 0) - (b.addedAt || 0) || a.name.localeCompare(b.name)
       : (a, b) => (a.aisle || "").localeCompare(b.aisle || "") || a.name.localeCompare(b.name));
     const done = alive.filter((i) => i.checked).sort((a, b) => a.name.localeCompare(b.name));
     const list = (arr, sortable) => {
@@ -178,9 +186,11 @@
         if (i.checked) li.className = "done";
         if (sortable) { const h = document.createElement("span"); h.className = "handle"; h.textContent = "≡"; h.title = "Glisser pour déplacer"; li.appendChild(h); }
         const box = document.createElement("span"); box.className = "box";
-        const name = document.createElement("span"); name.className = "name"; name.textContent = i.name;
+        const name = document.createElement("span"); name.className = "name";
+        if (isImp(i)) { const b = document.createElement("span"); b.className = "imp"; b.textContent = "Important"; name.appendChild(b); }
+        name.appendChild(document.createTextNode(i.name));
         if (i.quantity) { const q = document.createElement("span"); q.className = "qty"; q.textContent = i.quantity; name.appendChild(q); }
-        if (K.cats && i.aisle && i.aisle !== "Autre") { const c = document.createElement("span"); c.className = "cat"; c.textContent = i.aisle; name.appendChild(c); }
+        if (K.cats && catOf(i.aisle) && catOf(i.aisle) !== "Autre") { const c = document.createElement("span"); c.className = "cat"; c.textContent = catOf(i.aisle); name.appendChild(c); }
         const edit = document.createElement("button"); edit.className = "edit"; edit.textContent = "✎"; edit.title = "Modifier";
         const del = document.createElement("button"); del.className = "del"; del.textContent = "✕"; del.title = "Supprimer";
         box.onclick = name.onclick = () => save({ ...i, checked: !i.checked });
@@ -225,7 +235,8 @@
     editing = i.id;
     $("editName").value = i.name;
     $("editQty").value = i.quantity || "";
-    if (K.cats) $("editCat").value = K.cats.includes(i.aisle) ? i.aisle : "Autre";
+    if (K.cats) $("editCat").value = K.cats.includes(catOf(i.aisle)) ? catOf(i.aisle) : "Autre";
+    $("editImp").checked = isImp(i);
     $("editor").showModal();
     setTimeout(() => $("editName").focus(), 50);
   }
@@ -235,7 +246,7 @@
     const name = cap($("editName").value.trim());
     editing = null;
     if (!i || !name) return;
-    save({ ...i, name: name.slice(0, 200), quantity: $("editQty").value.trim().slice(0, 100), aisle: K.cats ? $("editCat").value : i.aisle });
+    save({ ...i, name: name.slice(0, 200), quantity: $("editQty").value.trim().slice(0, 100), aisle: K.cats ? (kind === "maison" && $("editImp").checked ? "!" : "") + $("editCat").value : i.aisle });
   });
 
   // Nouvel ordre : on redistribue les dates d'ajout existantes (strictement croissantes) dans le nouvel ordre.
