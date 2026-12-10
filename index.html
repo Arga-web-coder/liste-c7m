@@ -44,6 +44,12 @@
   dialog label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
   dialog input[type=text] { width:100%; }
   dialog .row { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
+  .handle { color:var(--muted); font-size:20px; padding:4px 2px 4px 0; cursor:grab; touch-action:none; user-select:none; flex:none; }
+  .cat { display:inline-block; font-size:12px; color:var(--muted); background:var(--accent-soft); border-radius:8px; padding:1px 7px; margin-top:3px; }
+  .sortable-ghost { opacity:.35; }
+  .sortable-chosen { background:var(--accent-soft); }
+  dialog select { width:100%; font:inherit; padding:12px 14px; border-radius:14px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  .total { text-align:right; color:var(--muted); font-size:14px; margin:8px 6px 0; }
   .error { background:#fdecea; color:#8a1c1c; border-radius:12px; padding:12px; margin:12px 0; }
 </style>
 </head>
@@ -58,11 +64,13 @@
   <div id="todo"></div>
   <dialog id="editor">
     <form id="editForm" method="dialog">
-      <h3>Modifier l'article</h3>
-      <label for="editName">Article</label>
+      <h3 id="editTitle">Modifier l'article</h3>
+      <label for="editName" id="editNameLabel">Article</label>
       <input id="editName" type="text" required maxlength="200">
-      <label for="editQty">Quantité / précision (facultatif)</label>
+      <label for="editQty" id="editQtyLabel">Quantité / précision (facultatif)</label>
       <input id="editQty" type="text" maxlength="100" placeholder="Ex : 2, 1 kg, bio, marque…">
+      <label for="editCat" id="editCatLabel" hidden>Catégorie</label>
+      <select id="editCat" hidden></select>
       <div class="row">
         <button type="button" class="ghost" id="editCancel">Annuler</button>
         <button type="submit">Enregistrer</button>
@@ -70,8 +78,9 @@
     </form>
   </dialog>
   <div id="done"></div>
-  <p class="tip">Touchez un article pour le cocher, ✎ pour le modifier. Astuce : menu ⋮ du navigateur → « Ajouter à l'écran d'accueil ».</p>
+  <p class="tip" id="tip">Touchez un article pour le cocher, ✎ pour le modifier. Astuce : menu ⋮ du navigateur → « Ajouter à l'écran d'accueil ».</p>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import { getFirestore, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -80,22 +89,55 @@
   // tout arrive par le lien privé envoyé depuis l'application Lupa.
   const params = new URLSearchParams(location.hash.slice(1));
   const fromLink = params.has("k");
-  const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  // Type de liste : courses (par défaut), « maison » (choses à faire) ou « envies » (envies d'achat).
+  const kind = ["maison", "envies"].includes(params.get("t")) ? params.get("t") : "";
+  const sfx = kind ? "-" + kind : "";
+  const ls = (k) => { try { return localStorage.getItem(k + sfx); } catch (e) { return null; } };
+  const KINDS = {
+    "": { emoji: "🛒", def: "Courses", color: "#2e7d32", item: "article", itemCap: "Article", todo: "À acheter", done: "Dans le panier",
+          placeholder: "Ajouter (ex : lait, pain, œufs)", details: "Quantité / précision (facultatif)", detailsHint: "Ex : 2, 1 kg, bio, marque…",
+          allDone: "Tout est dans le panier 🎉", clear: "Retirer les articles cochés", cats: null, manual: false },
+    maison: { emoji: "🏠", def: "Choses à faire", color: "#6d4c41", item: "chose", itemCap: "Chose à faire", todo: "À faire", done: "Fait",
+          placeholder: "Ajouter (ex : changer l'ampoule du couloir)", details: "Détails (facultatif)", detailsHint: "Ex : avant samedi, acheter la vis de 6…",
+          allDone: "Tout est fait 🎉", clear: "Effacer ce qui est fait", catLabel: "Pièce", manual: true,
+          cats: ["Cuisine", "Salon", "Chambre", "Salle de bain", "Toilettes", "Entrée", "Bureau", "Buanderie", "Garage", "Cave / grenier", "Jardin", "Extérieur", "Voiture", "Papiers", "Autre"] },
+    envies: { emoji: "🎁", def: "Mes envies d'achat", color: "#ad1457", item: "envie", itemCap: "Envie", todo: "En attente", done: "Acheté",
+          placeholder: "Ajouter (ex : visseuse, vélo…)", details: "Prix, modèle, lien… (facultatif)", detailsHint: "Ex : 120 €, Makita 18 V…",
+          allDone: "Tout est acheté 🎉", clear: "Effacer ce qui est acheté", catLabel: "Catégorie", manual: true,
+          cats: ["Maison", "Bricolage", "Jardin", "Cuisine", "High-tech", "Voiture", "Loisirs", "Vêtements", "Voyage", "Autre"] },
+  };
+  const K = KINDS[kind];
   const key = params.get("k") || ls("lupa-k") || "";
-  const listName = params.get("n") || ls("lupa-n") || "Courses";
+  const listName = params.get("n") || ls("lupa-n") || K.def;
   const projectId = (fromLink ? params.get("p") : ls("lupa-p")) || "";
   const apiKey = (fromLink ? params.get("a") : ls("lupa-a")) || "";
   try {
     if (key) {
-      localStorage.setItem("lupa-k", key); localStorage.setItem("lupa-n", listName);
-      localStorage.setItem("lupa-p", projectId); localStorage.setItem("lupa-a", apiKey);
+      localStorage.setItem("lupa-k" + sfx, key); localStorage.setItem("lupa-n" + sfx, listName);
+      localStorage.setItem("lupa-p" + sfx, projectId); localStorage.setItem("lupa-a" + sfx, apiKey);
     }
   } catch (e) {}
-  // On retire les paramètres de l'adresse (ils restent mémorisés sur ce téléphone).
-  if (fromLink) { try { history.replaceState(null, "", location.pathname); } catch (e) {} }
+  // On retire les secrets de l'adresse (ils restent mémorisés sur ce téléphone) ;
+  // seul le type de liste reste, pour que le raccourci d'écran d'accueil rouvre la bonne liste.
+  if (fromLink) { try { history.replaceState(null, "", location.pathname + (kind ? "#t=" + kind : "")); } catch (e) {} }
   const firebaseConfig = { apiKey, projectId };
-  document.getElementById("title").textContent = "🛒 " + listName;
+  document.getElementById("title").textContent = K.emoji + " " + listName;
   document.title = listName;
+  if (kind) document.documentElement.style.setProperty("--accent", K.color);
+  document.querySelector('meta[name="theme-color"]').content = K.color;
+  document.getElementById("input").placeholder = K.placeholder;
+  document.getElementById("editTitle").textContent = "Modifier";
+  document.getElementById("editNameLabel").textContent = K.itemCap;
+  document.getElementById("editQtyLabel").textContent = K.details;
+  document.getElementById("editQty").placeholder = K.detailsHint;
+  if (K.cats) {
+    const sel = document.getElementById("editCat");
+    for (const c of K.cats) { const o = document.createElement("option"); o.value = o.textContent = c; sel.appendChild(o); }
+    sel.hidden = false;
+    document.getElementById("editCatLabel").hidden = false;
+    document.getElementById("editCatLabel").textContent = K.catLabel;
+  }
+  if (K.manual) document.getElementById("tip").textContent = "Touchez pour cocher, ✎ pour modifier, faites glisser ≡ pour changer l'ordre. Astuce : menu ⋮ du navigateur → « Ajouter à l'écran d'accueil ».";
 
   const $ = (id) => document.getElementById(id);
   const status = (t) => { $("status").textContent = t; };
@@ -118,18 +160,27 @@
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 
+  let dragging = false;
+  const priceIn = (s) => { const m = /(\d[\d\s.]*(?:,\d{1,2})?)\s*(?:€|eur(?:os?)?(?![a-z]))/i.exec(s || ""); if (!m) return null; const v = parseFloat(m[1].replace(/[\s.]/g, "").replace(",", ".")); return isFinite(v) ? v : null; };
+
   function render() {
+    if (dragging) return;
     const alive = [...items.values()].filter((i) => !i.deleted);
-    const todo = alive.filter((i) => !i.checked).sort((a, b) => (a.aisle || "").localeCompare(b.aisle || "") || a.name.localeCompare(b.name));
+    const todo = alive.filter((i) => !i.checked).sort(K.manual
+      ? (a, b) => (a.addedAt || 0) - (b.addedAt || 0) || a.name.localeCompare(b.name)
+      : (a, b) => (a.aisle || "").localeCompare(b.aisle || "") || a.name.localeCompare(b.name));
     const done = alive.filter((i) => i.checked).sort((a, b) => a.name.localeCompare(b.name));
-    const list = (arr) => {
+    const list = (arr, sortable) => {
       const ul = document.createElement("ul");
       for (const i of arr) {
         const li = document.createElement("li");
+        li.dataset.id = i.id;
         if (i.checked) li.className = "done";
+        if (sortable) { const h = document.createElement("span"); h.className = "handle"; h.textContent = "≡"; h.title = "Glisser pour déplacer"; li.appendChild(h); }
         const box = document.createElement("span"); box.className = "box";
         const name = document.createElement("span"); name.className = "name"; name.textContent = i.name;
         if (i.quantity) { const q = document.createElement("span"); q.className = "qty"; q.textContent = i.quantity; name.appendChild(q); }
+        if (K.cats && i.aisle && i.aisle !== "Autre") { const c = document.createElement("span"); c.className = "cat"; c.textContent = i.aisle; name.appendChild(c); }
         const edit = document.createElement("button"); edit.className = "edit"; edit.textContent = "✎"; edit.title = "Modifier";
         const del = document.createElement("button"); del.className = "del"; del.textContent = "✕"; del.title = "Supprimer";
         box.onclick = name.onclick = () => save({ ...i, checked: !i.checked });
@@ -143,14 +194,27 @@
     $("todo").innerHTML = "";
     $("done").innerHTML = "";
     if (todo.length === 0) {
-      $("todo").innerHTML = '<div class="empty">' + (done.length ? "Tout est dans le panier 🎉" : "Liste vide. Ajoutez un article ci-dessus.") + "</div>";
+      $("todo").innerHTML = '<div class="empty">' + (done.length ? K.allDone : "Liste vide. Ajoutez-en ci-dessus.") + "</div>";
     } else {
-      const h = document.createElement("h2"); h.textContent = "À acheter (" + todo.length + ")";
-      $("todo").append(h, list(todo));
+      const h = document.createElement("h2"); h.textContent = K.todo + " (" + todo.length + ")";
+      const ul = list(todo, K.manual);
+      $("todo").append(h, ul);
+      if (K.manual && window.Sortable) {
+        Sortable.create(ul, {
+          handle: ".handle", animation: 150, delay: 0,
+          onStart: () => { dragging = true; },
+          onEnd: () => { dragging = false; reorder([...ul.children].map((li) => li.dataset.id), todo); },
+        });
+      }
+      if (kind === "envies") {
+        let total = 0, n = 0;
+        for (const i of todo) { const p = priceIn(i.quantity); if (p != null) { total += p; n++; } }
+        if (n) { const t = document.createElement("p"); t.className = "total"; t.textContent = "Total estimé : " + total.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) + " €"; $("todo").appendChild(t); }
+      }
     }
     if (done.length) {
-      const h = document.createElement("h2"); h.textContent = "Dans le panier (" + done.length + ")";
-      const clear = document.createElement("button"); clear.className = "ghost"; clear.textContent = "Retirer les articles cochés";
+      const h = document.createElement("h2"); h.textContent = K.done + " (" + done.length + ")";
+      const clear = document.createElement("button"); clear.className = "ghost"; clear.textContent = K.clear;
       clear.onclick = clearChecked;
       $("done").append(h, list(done), clear);
     }
@@ -161,6 +225,7 @@
     editing = i.id;
     $("editName").value = i.name;
     $("editQty").value = i.quantity || "";
+    if (K.cats) $("editCat").value = K.cats.includes(i.aisle) ? i.aisle : "Autre";
     $("editor").showModal();
     setTimeout(() => $("editName").focus(), 50);
   }
@@ -170,8 +235,27 @@
     const name = cap($("editName").value.trim());
     editing = null;
     if (!i || !name) return;
-    save({ ...i, name: name.slice(0, 200), quantity: $("editQty").value.trim().slice(0, 100) });
+    save({ ...i, name: name.slice(0, 200), quantity: $("editQty").value.trim().slice(0, 100), aisle: K.cats ? $("editCat").value : i.aisle });
   });
+
+  // Nouvel ordre : on redistribue les dates d'ajout existantes (strictement croissantes) dans le nouvel ordre.
+  async function reorder(ids, before) {
+    const stamps = before.map((i) => i.addedAt || 0).sort((a, b) => a - b);
+    for (let k = 1; k < stamps.length; k++) if (stamps[k] <= stamps[k - 1]) stamps[k] = stamps[k - 1] + 1;
+    const batch = writeBatch(db);
+    let changed = 0;
+    ids.forEach((id, k) => {
+      const i = items.get(id);
+      if (!i || i.addedAt === stamps[k]) return;
+      const data = { name: i.name, quantity: i.quantity || "", aisle: i.aisle || "Autre", checked: !!i.checked,
+                     addedAt: stamps[k], updatedAt: Date.now(), deleted: !!i.deleted };
+      items.set(id, { id, ...data });
+      batch.set(doc(itemsRef, id), data);
+      changed++;
+    });
+    render();
+    if (changed) { try { await batch.commit(); } catch (e) { showError("Enregistrement impossible : " + e.message); } }
+  }
 
   function save(i) {
     const data = { name: i.name, quantity: i.quantity || "", aisle: i.aisle || "Autre", checked: !!i.checked,
