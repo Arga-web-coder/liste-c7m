@@ -6,19 +6,9 @@
 <meta name="theme-color" content="#2e7d32">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<title>Courses</title>
+<title>Nos listes</title>
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="manifest" id="mf" href="manifest.webmanifest">
-<script>
-  // Chaque liste a son propre raccourci d'écran d'accueil (nom, icône, adresse de départ).
-  (function () {
-    var m = /(?:^#|&)t=(maison|envies)(?:&|$)/.exec(location.hash);
-    if (m) {
-      document.getElementById("mf").href = "manifest-" + m[1] + ".webmanifest";
-      document.write('<link rel="apple-touch-icon" href="icon-' + m[1] + '-192.png">');
-    }
-  })();
-</script>
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 
 <style>
@@ -64,11 +54,17 @@
   .chk { display:flex; align-items:center; gap:10px; margin-top:14px; font-size:16px; color:var(--text); }
   .chk input { width:22px; height:22px; accent-color:var(--danger); }
   .total { text-align:right; color:var(--muted); font-size:14px; margin:8px 6px 0; }
+  nav#tabs { display:flex; gap:6px; padding:8px 10px; background:var(--bg); border-bottom:1px solid var(--line); overflow-x:auto; }
+  nav#tabs[hidden] { display:none; }
+  nav#tabs button { flex:1 0 auto; background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:999px; padding:9px 14px; font-weight:600; font-size:15px; white-space:nowrap; }
+  nav#tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  nav#tabs .n { display:inline-block; min-width:20px; margin-left:6px; padding:0 6px; border-radius:10px; background:rgba(0,0,0,.12); font-size:12px; line-height:20px; }
   .error { background:#fdecea; color:#8a1c1c; border-radius:12px; padding:12px; margin:12px 0; }
 </style>
 </head>
 <body>
-<header><h1 id="title">🛒 Courses</h1><span id="status">…</span></header>
+<header><h1 id="title">Nos listes</h1><span id="status">…</span></header>
+<nav id="tabs" hidden></nav>
 <main>
   <form id="add" autocomplete="off">
     <input id="input" type="text" placeholder="Ajouter (ex : lait, pain, œufs)" enterkeyhint="done">
@@ -93,7 +89,7 @@
     </form>
   </dialog>
   <div id="done"></div>
-  <p class="tip" id="tip">Touchez un article pour le cocher, ✎ pour le modifier. Astuce : menu ⋮ du navigateur → « Ajouter à l'écran d'accueil ».</p>
+  <p class="tip" id="tip"></p>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 <script type="module">
@@ -101,76 +97,124 @@
   import { getFirestore, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
   // Aucune clé de serveur n'est écrite dans cette page publique :
-  // tout arrive par le lien privé envoyé depuis l'application Lupa.
-  const params = new URLSearchParams(location.hash.slice(1));
-  const fromLink = params.has("k");
-  // Type de liste : courses (par défaut), « maison » (choses à faire) ou « envies » (envies d'achat).
-  const kind = ["maison", "envies"].includes(params.get("t")) ? params.get("t") : "";
-  const sfx = kind ? "-" + kind : "";
-  const ls = (k) => { try { return localStorage.getItem(k + sfx); } catch (e) { return null; } };
+  // tout arrive par les liens privés envoyés depuis l'application Lupa.
+  // Chaque lien ouvert une fois est mémorisé sur ce téléphone ; toutes les listes
+  // s'affichent ensuite ici, en onglets, avec un seul raccourci d'écran d'accueil.
   const KINDS = {
-    "": { emoji: "🛒", def: "Courses", color: "#2e7d32", item: "article", itemCap: "Article", todo: "À acheter", done: "Dans le panier",
+    "": { emoji: "🛒", def: "Courses", tab: "Courses", color: "#2e7d32", itemCap: "Article", todo: "À acheter", done: "Dans le panier",
           placeholder: "Ajouter (ex : lait, pain, œufs)", details: "Quantité / précision (facultatif)", detailsHint: "Ex : 2, 1 kg, bio, marque…",
           allDone: "Tout est dans le panier 🎉", clear: "Retirer les articles cochés", cats: null, manual: false },
-    maison: { emoji: "🏠", def: "Choses à faire", color: "#6d4c41", item: "chose", itemCap: "Chose à faire", todo: "À faire", done: "Fait",
+    maison: { emoji: "🏠", def: "Choses à faire", tab: "À faire", color: "#6d4c41", itemCap: "Chose à faire", todo: "À faire", done: "Fait",
           placeholder: "Ajouter (ex : changer l'ampoule du couloir)", details: "Détails (facultatif)", detailsHint: "Ex : avant samedi, acheter la vis de 6…",
           allDone: "Tout est fait 🎉", clear: "Effacer ce qui est fait", catLabel: "Pièce", manual: true,
           cats: ["Cuisine", "Salon", "Chambre", "Salle de bain", "Toilettes", "Entrée", "Bureau", "Buanderie", "Garage", "Cave / grenier", "Jardin", "Extérieur", "Voiture", "Papiers", "Autre"] },
-    envies: { emoji: "🎁", def: "Mes envies d'achat", color: "#ad1457", item: "envie", itemCap: "Envie", todo: "En attente", done: "Acheté",
+    envies: { emoji: "🎁", def: "Mes envies d'achat", tab: "Envies", color: "#ad1457", itemCap: "Envie", todo: "En attente", done: "Acheté",
           placeholder: "Ajouter (ex : visseuse, vélo…)", details: "Prix, modèle, lien… (facultatif)", detailsHint: "Ex : 120 €, Makita 18 V…",
           allDone: "Tout est acheté 🎉", clear: "Effacer ce qui est acheté", catLabel: "Catégorie", manual: true,
           cats: ["Maison", "Bricolage", "Jardin", "Cuisine", "High-tech", "Voiture", "Loisirs", "Vêtements", "Voyage", "Autre"] },
   };
-  const K = KINDS[kind];
-  const key = params.get("k") || ls("lupa-k") || "";
-  const listName = params.get("n") || ls("lupa-n") || K.def;
-  const projectId = (fromLink ? params.get("p") : ls("lupa-p")) || "";
-  const apiKey = (fromLink ? params.get("a") : ls("lupa-a")) || "";
-  try {
-    if (key) {
-      localStorage.setItem("lupa-k" + sfx, key); localStorage.setItem("lupa-n" + sfx, listName);
-      localStorage.setItem("lupa-p" + sfx, projectId); localStorage.setItem("lupa-a" + sfx, apiKey);
-    }
-  } catch (e) {}
-  // On retire les secrets de l'adresse (ils restent mémorisés sur ce téléphone) ;
-  // seul le type de liste reste, pour que le raccourci d'écran d'accueil rouvre la bonne liste.
-  if (fromLink) { try { history.replaceState(null, "", location.pathname + (kind ? "#t=" + kind : "")); } catch (e) {} }
-  const firebaseConfig = { apiKey, projectId };
-  document.getElementById("title").textContent = K.emoji + " " + listName;
-  document.title = listName;
-  if (kind) document.documentElement.style.setProperty("--accent", K.color);
-  document.querySelector('meta[name="theme-color"]').content = K.color;
-  document.getElementById("input").placeholder = K.placeholder;
-  document.getElementById("editTitle").textContent = "Modifier";
-  document.getElementById("editNameLabel").textContent = K.itemCap;
-  document.getElementById("editQtyLabel").textContent = K.details;
-  document.getElementById("editQty").placeholder = K.detailsHint;
-  if (K.cats) {
-    const sel = document.getElementById("editCat");
-    for (const c of K.cats) { const o = document.createElement("option"); o.value = o.textContent = c; sel.appendChild(o); }
-    sel.hidden = false;
-    document.getElementById("editCatLabel").hidden = false;
-    document.getElementById("editCatLabel").textContent = K.catLabel;
+  const ORDER = ["", "maison", "envies"];
+  const sfxOf = (k) => (k ? "-" + k : "");
+  const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  const okKey = (k) => /^[A-Za-z0-9]{32,}$/.test(k || "");
+  const okProject = (p) => /^[a-z0-9-]{4,40}$/.test(p || "");
+  const okApi = (a) => /^[A-Za-z0-9_-]{30,60}$/.test(a || "");
+
+  const params = new URLSearchParams(location.hash.slice(1));
+  const fromLink = params.has("k");
+  const linkKind = ORDER.includes(params.get("t")) ? params.get("t") : "";
+  if (fromLink) {
+    const f = sfxOf(linkKind);
+    lsSet("lupa-k" + f, params.get("k") || "");
+    lsSet("lupa-n" + f, params.get("n") || KINDS[linkKind].def);
+    if (params.get("p")) lsSet("lupa-p" + f, params.get("p"));
+    if (params.get("a")) lsSet("lupa-a" + f, params.get("a"));
+    lsSet("lupa-tab", linkKind);
+    // On retire les secrets de l'adresse (ils restent mémorisés sur ce téléphone).
+    try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  } else if (ORDER.includes(params.get("t"))) {
+    // Ancien raccourci « Choses à faire » / « Envies » : ouvre le bon onglet.
+    lsSet("lupa-tab", params.get("t"));
+    try { history.replaceState(null, "", location.pathname); } catch (e) {}
   }
-  if (kind === "maison") document.getElementById("editImpRow").hidden = false;
-  if (K.manual) document.getElementById("tip").textContent = "Touchez pour cocher, ✎ pour modifier, faites glisser ≡ pour changer l'ordre. Astuce : menu ⋮ du navigateur → « Ajouter à l'écran d'accueil ».";
+
+  // Serveur : le même pour toutes les listes (celui du dernier lien reçu en priorité).
+  let projectId = "", apiKey = "";
+  for (const k of [linkKind, ...ORDER]) {
+    const p = ls("lupa-p" + sfxOf(k)), a = ls("lupa-a" + sfxOf(k));
+    if (okProject(p) && okApi(a)) { projectId = p; apiKey = a; break; }
+  }
+  const lists = ORDER.filter((k) => okKey(ls("lupa-k" + sfxOf(k))));
 
   const $ = (id) => document.getElementById(id);
   const status = (t) => { $("status").textContent = t; };
   const showError = (t) => { $("err").innerHTML = t ? '<div class="error"></div>' : ""; if (t) $("err").firstChild.textContent = t; };
 
-  if (!/^[A-Za-z0-9]{32,}$/.test(key) || !/^[a-z0-9-]{4,40}$/.test(projectId) || !/^[A-Za-z0-9_-]{30,60}$/.test(apiKey)) {
-    showError(key && !apiKey
+  if (!lists.length || !projectId || !apiKey) {
+    showError(lists.length && !apiKey
       ? "Ce lien est ancien : la liste a changé de serveur. Demandez le nouveau lien à la personne qui l'a partagée (dans Lupa : nuage en haut de la liste → Envoyer le lien)."
       : "Lien incomplet. Demandez le lien de la liste à la personne qui l'a partagée.");
     status("");
     throw new Error("no key");
   }
 
-  const app = initializeApp(firebaseConfig);
+  const app = initializeApp({ apiKey, projectId });
   const db = getFirestore(app);
-  const itemsRef = collection(db, "lists", key, "items");
-  let items = new Map();
+  // Une entrée par liste : sa clé, son nom, ses articles (tous suivis en direct).
+  const state = {};
+  for (const k of lists) {
+    state[k] = { key: ls("lupa-k" + sfxOf(k)), name: ls("lupa-n" + sfxOf(k)) || KINDS[k].def,
+                 ref: collection(db, "lists", ls("lupa-k" + sfxOf(k)), "items"), items: new Map(), received: false, fromCache: true };
+  }
+  let kind = lists.includes(ls("lupa-tab") || "") ? (ls("lupa-tab") || "") : lists[0];
+  let K = KINDS[kind];
+  let items = state[kind].items;
+  let itemsRef = state[kind].ref;
+
+  function applyKind() {
+    K = KINDS[kind];
+    items = state[kind].items;
+    itemsRef = state[kind].ref;
+    lsSet("lupa-tab", kind);
+    $("title").textContent = K.emoji + " " + state[kind].name;
+    document.title = lists.length > 1 ? "Nos listes" : state[kind].name;
+    document.documentElement.style.setProperty("--accent", K.color);
+    document.querySelector('meta[name="theme-color"]').content = K.color;
+    $("input").placeholder = K.placeholder;
+    $("editTitle").textContent = "Modifier";
+    $("editNameLabel").textContent = K.itemCap;
+    $("editQtyLabel").textContent = K.details;
+    $("editQty").placeholder = K.detailsHint;
+    const sel = $("editCat");
+    sel.innerHTML = "";
+    for (const c of K.cats || []) { const o = document.createElement("option"); o.value = o.textContent = c; sel.appendChild(o); }
+    sel.hidden = !K.cats;
+    $("editCatLabel").hidden = !K.cats;
+    $("editCatLabel").textContent = K.catLabel || "";
+    $("editImpRow").hidden = kind !== "maison";
+    $("tip").textContent = (K.manual ? "Touchez pour cocher, ✎ pour modifier, faites glisser ≡ pour changer l'ordre." : "Touchez un article pour le cocher, ✎ pour le modifier.")
+      + " Astuce : menu ⋮ du navigateur → « Ajouter à l'écran d'accueil » (un seul raccourci pour toutes les listes).";
+    status(state[kind].received ? (state[kind].fromCache ? "hors ligne" : "✓ à jour") : "…");
+    renderTabs();
+    render();
+  }
+
+  function renderTabs() {
+    const nav = $("tabs");
+    nav.hidden = lists.length < 2;
+    nav.innerHTML = "";
+    for (const k of lists) {
+      const b = document.createElement("button");
+      b.type = "button";
+      if (k === kind) b.className = "on";
+      b.textContent = KINDS[k].emoji + " " + KINDS[k].tab;
+      const left = [...state[k].items.values()].filter((i) => !i.deleted && !i.checked).length;
+      if (state[k].received) { const n = document.createElement("span"); n.className = "n"; n.textContent = left; b.appendChild(n); }
+      b.onclick = () => { if (k !== kind) { kind = k; showError(""); applyKind(); window.scrollTo(0, 0); } };
+      nav.appendChild(b);
+    }
+  }
 
   const norm = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -284,6 +328,7 @@
                    addedAt: i.addedAt || Date.now(), updatedAt: Date.now(), deleted: !!i.deleted };
     items.set(i.id, { id: i.id, ...data });
     render();
+    renderTabs();
     setDoc(doc(itemsRef, i.id), data).catch((e) => showError("Enregistrement impossible : " + e.message));
   }
 
@@ -312,20 +357,34 @@
     $("input").focus();
   });
 
-  $("todo").innerHTML = '<div class="empty">Connexion à la liste…</div>';
-  let received = false;
+  let anyReceived = false;
   setTimeout(() => {
-    if (!received) showError("La liste ne se charge pas. Vérifiez la connexion Internet puis rechargez la page. Si ça continue, le partage a peut-être été arrêté ou le lien changé : demandez le nouveau lien.");
+    if (!anyReceived) showError("La liste ne se charge pas. Vérifiez la connexion Internet puis rechargez la page. Si ça continue, le partage a peut-être été arrêté ou le lien changé : demandez le nouveau lien.");
   }, 15000);
 
-  onSnapshot(itemsRef, (snap) => {
-    received = true;
-    items = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
-    showError("");
-    status(snap.metadata.fromCache ? "hors ligne" : "✓ à jour");
-    render();
-  }, (e) => { status("erreur"); showError("Impossible de lire la liste : " + e.message); });
+  for (const k of lists) {
+    onSnapshot(state[k].ref, (snap) => {
+      anyReceived = true;
+      const st = state[k];
+      st.received = true;
+      st.fromCache = snap.metadata.fromCache;
+      // On garde le même objet Map pour que la liste affichée reste liée.
+      st.items.clear();
+      for (const d of snap.docs) st.items.set(d.id, { id: d.id, ...d.data() });
+      if (k === kind) {
+        showError("");
+        status(st.fromCache ? "hors ligne" : "✓ à jour");
+        render();
+      }
+      renderTabs();
+    }, (e) => { if (k === kind) { status("erreur"); showError("Impossible de lire la liste : " + e.message); } });
+  }
 
+  applyKind();
+  if (!state[kind].received) $("todo").innerHTML = '<div class="empty">Connexion à la liste…</div>';
+
+  // Un lien ouvert alors que la page est déjà affichée : on recharge pour le prendre en compte.
+  window.addEventListener("hashchange", () => { if (/(?:^#|&)(k|t)=/.test(location.hash)) location.reload(); });
   window.addEventListener("offline", () => status("hors ligne"));
 </script>
 </body>
