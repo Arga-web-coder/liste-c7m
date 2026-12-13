@@ -58,6 +58,10 @@
   nav#tabs[hidden] { display:none; }
   nav#tabs button { flex:1 0 auto; background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:999px; padding:9px 14px; font-weight:600; font-size:15px; white-space:nowrap; }
   nav#tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  nav#subtabs { display:flex; gap:6px; padding:8px 10px 0; overflow-x:auto; }
+  nav#subtabs[hidden] { display:none; }
+  nav#subtabs button { flex:none; background:transparent; color:var(--text); border:1px solid var(--line); border-radius:999px; padding:6px 12px; font-size:14px; white-space:nowrap; }
+  nav#subtabs button.on { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); font-weight:600; }
   nav#tabs .n { display:inline-block; min-width:20px; margin-left:6px; padding:0 6px; border-radius:10px; background:rgba(0,0,0,.12); font-size:12px; line-height:20px; }
   .error { background:#fdecea; color:#8a1c1c; border-radius:12px; padding:12px; margin:12px 0; }
 </style>
@@ -65,6 +69,7 @@
 <body>
 <header><h1 id="title">Nos listes</h1><span id="status">…</span></header>
 <nav id="tabs" hidden></nav>
+<nav id="subtabs" hidden></nav>
 <main>
   <form id="add" autocomplete="off">
     <input id="input" type="text" placeholder="Ajouter (ex : lait, pain, œufs)" enterkeyhint="done">
@@ -90,6 +95,7 @@
   </dialog>
   <div id="done"></div>
   <p class="tip" id="tip"></p>
+  <p style="text-align:center"><button id="forget" class="ghost" type="button" hidden>Retirer ce listing de ce téléphone</button></p>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 <script type="module">
@@ -112,8 +118,14 @@
           placeholder: "Ajouter (ex : visseuse, vélo…)", details: "Prix, modèle, lien… (facultatif)", detailsHint: "Ex : 120 €, Makita 18 V…",
           allDone: "Tout est acheté 🎉", clear: "Effacer ce qui est acheté", catLabel: "Catégorie", manual: true,
           cats: ["Maison", "Bricolage", "Jardin", "Cuisine", "High-tech", "Voiture", "Loisirs", "Vêtements", "Voyage", "Autre"] },
+    listing: { emoji: "📋", def: "Listing", tab: "Listings", color: "#00796b", itemCap: "Chose à prendre", todo: "À prendre", done: "Prêt",
+          placeholder: "Ajouter (ex : chargeur, lunettes…)", details: "Quantité / détails (facultatif)", detailsHint: "Ex : ×2, le bleu…",
+          allDone: "Tout est prêt 🎉", clear: "Retirer ce qui est prêt", catLabel: "Catégorie", manual: true,
+          cats: ["Vêtements", "Toilette", "Santé", "Papiers", "High-tech", "Enfants", "Cuisine", "Loisirs", "Maison", "Voiture", "Autre"] },
   };
-  const ORDER = ["", "maison", "envies"];
+  const ORDER = ["", "maison", "envies", "listing"];
+  // Les listings peuvent être plusieurs : on garde la liste [{k, n}] sur ce téléphone.
+  const readListings = () => { try { const a = JSON.parse(localStorage.getItem("lupa-listings") || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
   const sfxOf = (k) => (k ? "-" + k : "");
   const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -126,11 +138,19 @@
   const linkKind = ORDER.includes(params.get("t")) ? params.get("t") : "";
   if (fromLink) {
     const f = sfxOf(linkKind);
-    lsSet("lupa-k" + f, params.get("k") || "");
-    lsSet("lupa-n" + f, params.get("n") || KINDS[linkKind].def);
+    if (linkKind === "listing") {
+      const k = params.get("k") || "", n = params.get("n") || KINDS.listing.def;
+      const arr = readListings().filter((x) => x && x.k !== k);
+      arr.push({ k, n });
+      lsSet("lupa-listings", JSON.stringify(arr));
+      lsSet("lupa-tab", "listing:" + k);
+    } else {
+      lsSet("lupa-k" + f, params.get("k") || "");
+      lsSet("lupa-n" + f, params.get("n") || KINDS[linkKind].def);
+      lsSet("lupa-tab", linkKind);
+    }
     if (params.get("p")) lsSet("lupa-p" + f, params.get("p"));
     if (params.get("a")) lsSet("lupa-a" + f, params.get("a"));
-    lsSet("lupa-tab", linkKind);
     // On retire les secrets de l'adresse (ils restent mémorisés sur ce téléphone).
     try { history.replaceState(null, "", location.pathname); } catch (e) {}
   } else if (ORDER.includes(params.get("t"))) {
@@ -145,7 +165,16 @@
     const p = ls("lupa-p" + sfxOf(k)), a = ls("lupa-a" + sfxOf(k));
     if (okProject(p) && okApi(a)) { projectId = p; apiKey = a; break; }
   }
-  const lists = ORDER.filter((k) => okKey(ls("lupa-k" + sfxOf(k))));
+  // Une « case » par liste partagée : courses, à faire, envies, et chaque listing.
+  const slots = [];
+  for (const k of ORDER) {
+    if (k === "listing") {
+      for (const x of readListings()) if (x && okKey(x.k)) slots.push({ id: "listing:" + x.k, kind: "listing", key: x.k, name: x.n || KINDS.listing.def });
+    } else if (okKey(ls("lupa-k" + sfxOf(k)))) {
+      slots.push({ id: k, kind: k, key: ls("lupa-k" + sfxOf(k)), name: ls("lupa-n" + sfxOf(k)) || KINDS[k].def });
+    }
+  }
+  const lists = slots.map((x) => x.id);
 
   const $ = (id) => document.getElementById(id);
   const status = (t) => { $("status").textContent = t; };
@@ -163,22 +192,26 @@
   const db = getFirestore(app);
   // Une entrée par liste : sa clé, son nom, ses articles (tous suivis en direct).
   const state = {};
-  for (const k of lists) {
-    state[k] = { key: ls("lupa-k" + sfxOf(k)), name: ls("lupa-n" + sfxOf(k)) || KINDS[k].def,
-                 ref: collection(db, "lists", ls("lupa-k" + sfxOf(k)), "items"), items: new Map(), received: false, fromCache: true };
+  for (const x of slots) {
+    state[x.id] = { kind: x.kind, key: x.key, name: x.name,
+                    ref: collection(db, "lists", x.key, "items"), items: new Map(), received: false, fromCache: true };
   }
-  let kind = lists.includes(ls("lupa-tab") || "") ? (ls("lupa-tab") || "") : lists[0];
+  let cur = lists.includes(ls("lupa-tab") || "") ? (ls("lupa-tab") || "") : lists[0];
+  let kind = state[cur].kind;
   let K = KINDS[kind];
-  let items = state[kind].items;
-  let itemsRef = state[kind].ref;
+  let items = state[cur].items;
+  let itemsRef = state[cur].ref;
 
   function applyKind() {
+    kind = state[cur].kind;
     K = KINDS[kind];
-    items = state[kind].items;
-    itemsRef = state[kind].ref;
-    lsSet("lupa-tab", kind);
-    $("title").textContent = K.emoji + " " + state[kind].name;
-    document.title = lists.length > 1 ? "Nos listes" : state[kind].name;
+    items = state[cur].items;
+    itemsRef = state[cur].ref;
+    lsSet("lupa-tab", cur);
+    if (kind === "listing") lsSet("lupa-tab-listing", cur);
+    const nm = state[cur].name;
+    $("title").textContent = kind === "listing" && !/^[A-Za-zÀ-ÿ0-9]/.test(nm) ? nm : K.emoji + " " + nm;
+    document.title = lists.length > 1 ? "Nos listes" : nm;
     document.documentElement.style.setProperty("--accent", K.color);
     document.querySelector('meta[name="theme-color"]').content = K.color;
     $("input").placeholder = K.placeholder;
@@ -192,29 +225,65 @@
     sel.hidden = !K.cats;
     $("editCatLabel").hidden = !K.cats;
     $("editCatLabel").textContent = K.catLabel || "";
-    $("editImpRow").hidden = kind !== "maison";
+    $("editImpRow").hidden = kind !== "maison" && kind !== "listing";
     $("tip").textContent = (K.manual ? "Touchez pour cocher, ✎ pour modifier, faites glisser ≡ pour changer l'ordre." : "Touchez un article pour le cocher, ✎ pour le modifier.")
       + " Astuce : menu ⋮ du navigateur → « Ajouter à l'écran d'accueil » (un seul raccourci pour toutes les listes).";
-    status(state[kind].received ? (state[kind].fromCache ? "hors ligne" : "✓ à jour") : "…");
+    status(state[cur].received ? (state[cur].fromCache ? "hors ligne" : "✓ à jour") : "…");
     renderTabs();
     render();
   }
 
+  const leftOf = (id) => [...state[id].items.values()].filter((i) => !i.deleted && !i.checked).length;
+  const go = (id) => { if (id !== cur) { cur = id; showError(""); applyKind(); window.scrollTo(0, 0); } };
+
   function renderTabs() {
+    const kinds = ORDER.filter((k) => slots.some((x) => x.kind === k));
     const nav = $("tabs");
     nav.hidden = lists.length < 2;
     nav.innerHTML = "";
-    for (const k of lists) {
+    for (const k of kinds) {
+      const mine = slots.filter((x) => x.kind === k);
       const b = document.createElement("button");
       b.type = "button";
       if (k === kind) b.className = "on";
-      b.textContent = KINDS[k].emoji + " " + KINDS[k].tab;
-      const left = [...state[k].items.values()].filter((i) => !i.deleted && !i.checked).length;
-      if (state[k].received) { const n = document.createElement("span"); n.className = "n"; n.textContent = left; b.appendChild(n); }
-      b.onclick = () => { if (k !== kind) { kind = k; showError(""); applyKind(); window.scrollTo(0, 0); } };
+      b.textContent = KINDS[k].emoji + " " + (k === "listing" && mine.length === 1 ? "Listing" : KINDS[k].tab);
+      if (mine.every((x) => state[x.id].received)) {
+        const n = document.createElement("span"); n.className = "n";
+        n.textContent = mine.reduce((s, x) => s + leftOf(x.id), 0); b.appendChild(n);
+      }
+      b.onclick = () => {
+        const last = ls("lupa-tab-" + k);
+        go(k === "listing" ? (mine.some((x) => x.id === last) ? last : mine[0].id) : mine[0].id);
+      };
       nav.appendChild(b);
     }
+    // Plusieurs listings : petites pastilles pour passer de l'un à l'autre.
+    const sub = $("subtabs");
+    const ls2 = slots.filter((x) => x.kind === "listing");
+    sub.innerHTML = "";
+    sub.hidden = !(kind === "listing" && ls2.length > 1);
+    if (!sub.hidden) {
+      for (const x of ls2) {
+        const b = document.createElement("button");
+        b.type = "button";
+        if (x.id === cur) b.className = "on";
+        b.textContent = state[x.id].name;
+        b.onclick = () => go(x.id);
+        sub.appendChild(b);
+      }
+    }
+    // Retirer un listing de ce téléphone (s'il a été supprimé dans Lupa, par exemple).
+    $("forget").hidden = kind !== "listing";
   }
+
+  $("forget").onclick = () => {
+    if (kind !== "listing") return;
+    if (!confirm("Retirer « " + state[cur].name + " » de ce téléphone ? (La liste n'est pas supprimée pour l'autre personne.)")) return;
+    const k = state[cur].key;
+    lsSet("lupa-listings", JSON.stringify(readListings().filter((x) => x && x.k !== k)));
+    lsSet("lupa-tab", "");
+    location.reload();
+  };
 
   const norm = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -222,7 +291,7 @@
 
   let dragging = false;
   // « Important » : un « ! » devant la pièce (champ aisle), comme dans Lupa.
-  const isImp = (i) => kind === "maison" && (i.aisle || "").startsWith("!");
+  const isImp = (i) => (kind === "maison" || kind === "listing") && (i.aisle || "").startsWith("!");
   const catOf = (a) => (a || "").startsWith("!") ? a.slice(1) : (a || "");
   const priceIn = (s) => { const m = /(\d[\d\s.]*(?:,\d{1,2})?)\s*(?:€|eur(?:os?)?(?![a-z]))/i.exec(s || ""); if (!m) return null; const v = parseFloat(m[1].replace(/[\s.]/g, "").replace(",", ".")); return isFinite(v) ? v : null; };
 
@@ -301,7 +370,7 @@
     const name = cap($("editName").value.trim());
     editing = null;
     if (!i || !name) return;
-    save({ ...i, name: name.slice(0, 200), quantity: $("editQty").value.trim().slice(0, 100), aisle: K.cats ? (kind === "maison" && $("editImp").checked ? "!" : "") + $("editCat").value : i.aisle });
+    save({ ...i, name: name.slice(0, 200), quantity: $("editQty").value.trim().slice(0, 100), aisle: K.cats ? ((kind === "maison" || kind === "listing") && $("editImp").checked ? "!" : "") + $("editCat").value : i.aisle });
   });
 
   // Nouvel ordre : on redistribue les dates d'ajout existantes (strictement croissantes) dans le nouvel ordre.
@@ -363,7 +432,8 @@
   }, 15000);
 
   for (const k of lists) {
-    onSnapshot(state[k].ref, (snap) => {
+    const ref = state[k].ref;
+    onSnapshot(ref, (snap) => {
       anyReceived = true;
       const st = state[k];
       st.received = true;
@@ -371,17 +441,17 @@
       // On garde le même objet Map pour que la liste affichée reste liée.
       st.items.clear();
       for (const d of snap.docs) st.items.set(d.id, { id: d.id, ...d.data() });
-      if (k === kind) {
+      if (k === cur) {
         showError("");
         status(st.fromCache ? "hors ligne" : "✓ à jour");
         render();
       }
       renderTabs();
-    }, (e) => { if (k === kind) { status("erreur"); showError("Impossible de lire la liste : " + e.message); } });
+    }, (e) => { if (k === cur) { status("erreur"); showError("Impossible de lire la liste : " + e.message); } });
   }
 
   applyKind();
-  if (!state[kind].received) $("todo").innerHTML = '<div class="empty">Connexion à la liste…</div>';
+  if (!state[cur].received) $("todo").innerHTML = '<div class="empty">Connexion à la liste…</div>';
 
   // Un lien ouvert alors que la page est déjà affichée : on recharge pour le prendre en compte.
   window.addEventListener("hashchange", () => { if (/(?:^#|&)(k|t)=/.test(location.hash)) location.reload(); });
