@@ -103,7 +103,7 @@
   import { getFirestore, collection, doc, onSnapshot, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
   // Aucune clé de serveur n'est écrite dans cette page publique :
-  // tout arrive par les liens privés envoyés depuis l'application Lupa.
+  // tout arrive par les liens privés envoyés depuis l'application Servobis.
   // Chaque lien ouvert une fois est mémorisé sur ce téléphone ; toutes les listes
   // s'affichent ensuite ici, en onglets, avec un seul raccourci d'écran d'accueil.
   const KINDS = {
@@ -182,7 +182,7 @@
 
   if (!lists.length || !projectId || !apiKey) {
     showError(lists.length && !apiKey
-      ? "Ce lien est ancien : la liste a changé de serveur. Demandez le nouveau lien à la personne qui l'a partagée (dans Lupa : nuage en haut de la liste → Envoyer le lien)."
+      ? "Ce lien est ancien : la liste a changé de serveur. Demandez le nouveau lien à la personne qui l'a partagée (dans Servobis : nuage en haut de la liste → Envoyer le lien)."
       : "Lien incomplet. Demandez le lien de la liste à la personne qui l'a partagée.");
     status("");
     throw new Error("no key");
@@ -272,7 +272,7 @@
         sub.appendChild(b);
       }
     }
-    // Retirer un listing de ce téléphone (s'il a été supprimé dans Lupa, par exemple).
+    // Retirer un listing de ce téléphone (s'il a été supprimé dans Servobis, par exemple).
     $("forget").hidden = kind !== "listing";
   }
 
@@ -290,7 +290,7 @@
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 
   let dragging = false;
-  // « Important » : un « ! » devant la pièce (champ aisle), comme dans Lupa.
+  // « Important » : un « ! » devant la pièce (champ aisle), comme dans Servobis.
   const isImp = (i) => (kind === "maison" || kind === "listing") && (i.aisle || "").startsWith("!");
   const catOf = (a) => (a || "").startsWith("!") ? a.slice(1) : (a || "");
   const priceIn = (s) => { const m = /(\d[\d\s.]*(?:,\d{1,2})?)\s*(?:€|eur(?:os?)?(?![a-z]))/i.exec(s || ""); if (!m) return null; const v = parseFloat(m[1].replace(/[\s.]/g, "").replace(",", ".")); return isFinite(v) ? v : null; };
