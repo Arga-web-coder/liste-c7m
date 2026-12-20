@@ -359,7 +359,17 @@
     editing = i.id;
     $("editName").value = i.name;
     $("editQty").value = i.quantity || "";
-    if (K.cats) $("editCat").value = K.cats.includes(catOf(i.aisle)) ? catOf(i.aisle) : "Autre";
+    if (kind === "listing") {
+      // Listing : « Aucune », les catégories de base et celles déjà utilisées.
+      const sel = $("editCat");
+      sel.innerHTML = "";
+      const opts = ["", ...K.cats.filter((c) => c !== "Autre")];
+      for (const x of items.values()) { const c = catOf(x.aisle); if (c && !opts.includes(c)) opts.push(c); }
+      for (const c of opts) { const o = document.createElement("option"); o.value = c; o.textContent = c || "Aucune"; sel.appendChild(o); }
+      const nw = document.createElement("option"); nw.value = "\u0000new"; nw.textContent = "＋ Nouvelle catégorie…"; sel.appendChild(nw);
+      sel.value = catOf(i.aisle);
+      sel.dataset.prev = sel.value;
+    } else if (K.cats) $("editCat").value = K.cats.includes(catOf(i.aisle)) ? catOf(i.aisle) : "Autre";
     $("editImp").checked = isImp(i);
     $("editor").showModal();
     setTimeout(() => $("editName").focus(), 50);
@@ -373,6 +383,18 @@
     save({ ...i, name: name.slice(0, 200), quantity: $("editQty").value.trim().slice(0, 100), aisle: K.cats ? ((kind === "maison" || kind === "listing") && $("editImp").checked ? "!" : "") + $("editCat").value : i.aisle });
   });
 
+  $("editCat").addEventListener("change", () => {
+    const sel = $("editCat");
+    if (sel.value !== "\u0000new") { sel.dataset.prev = sel.value; return; }
+    const n = (prompt("Nom de la nouvelle catégorie :") || "").trim().slice(0, 40);
+    if (!n) { sel.value = sel.dataset.prev || ""; return; }
+    if (![...sel.options].some((o) => o.value === n)) {
+      const o = document.createElement("option"); o.value = n; o.textContent = n;
+      sel.insertBefore(o, sel.lastChild);
+    }
+    sel.value = n; sel.dataset.prev = n;
+  });
+
   // Nouvel ordre : on redistribue les dates d'ajout existantes (strictement croissantes) dans le nouvel ordre.
   async function reorder(ids, before) {
     const stamps = before.map((i) => i.addedAt || 0).sort((a, b) => a - b);
@@ -382,7 +404,7 @@
     ids.forEach((id, k) => {
       const i = items.get(id);
       if (!i || i.addedAt === stamps[k]) return;
-      const data = { name: i.name, quantity: i.quantity || "", aisle: i.aisle || "Autre", checked: !!i.checked,
+      const data = { name: i.name, quantity: i.quantity || "", aisle: (typeof i.aisle === "string" ? i.aisle : "Autre"), checked: !!i.checked,
                      addedAt: stamps[k], updatedAt: Date.now(), deleted: !!i.deleted };
       items.set(id, { id, ...data });
       batch.set(doc(itemsRef, id), data);
@@ -393,7 +415,7 @@
   }
 
   function save(i) {
-    const data = { name: i.name, quantity: i.quantity || "", aisle: i.aisle || "Autre", checked: !!i.checked,
+    const data = { name: i.name, quantity: i.quantity || "", aisle: (typeof i.aisle === "string" ? i.aisle : "Autre"), checked: !!i.checked,
                    addedAt: i.addedAt || Date.now(), updatedAt: Date.now(), deleted: !!i.deleted };
     items.set(i.id, { id: i.id, ...data });
     render();
@@ -405,7 +427,7 @@
     const batch = writeBatch(db);
     for (const i of items.values()) {
       if (i.checked && !i.deleted) {
-        batch.set(doc(itemsRef, i.id), { name: i.name, quantity: i.quantity || "", aisle: i.aisle || "Autre", checked: true,
+        batch.set(doc(itemsRef, i.id), { name: i.name, quantity: i.quantity || "", aisle: (typeof i.aisle === "string" ? i.aisle : "Autre"), checked: true,
                                          addedAt: i.addedAt || Date.now(), updatedAt: Date.now(), deleted: true });
       }
     }
@@ -421,7 +443,7 @@
       if (!name) continue;
       const existing = [...items.values()].find((i) => !i.deleted && norm(i.name) === norm(name));
       if (existing) { if (existing.checked) save({ ...existing, checked: false }); continue; }
-      save({ id: uid(), name, quantity: "", aisle: "Autre", checked: false, addedAt: Date.now() });
+      save({ id: uid(), name, quantity: "", aisle: kind === "listing" ? "" : "Autre", checked: false, addedAt: Date.now() });
     }
     $("input").focus();
   });
