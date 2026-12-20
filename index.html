@@ -40,7 +40,11 @@
   .edit { background:transparent; color:var(--muted); padding:6px 8px; font-size:18px; }
   dialog { border:0; border-radius:20px; padding:18px; width:min(92vw,420px); background:var(--card); color:var(--text); }
   dialog::backdrop { background:rgba(0,0,0,.45); }
+  [hidden] { display:none !important; }
   dialog form { display:block; margin:0; }
+  .stepper { display:flex; gap:8px; align-items:center; }
+  .stepper input { text-align:center; flex:1; }
+  .stepper button { width:48px; height:46px; font-size:22px; padding:0; flex:none; }
   dialog h3 { margin:0 0 12px; font-size:18px; }
   dialog label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
   dialog input[type=text] { width:100%; }
@@ -84,6 +88,12 @@
       <input id="editName" type="text" required maxlength="200">
       <label for="editQty" id="editQtyLabel">Quantité / précision (facultatif)</label>
       <input id="editQty" type="text" maxlength="100" placeholder="Ex : 2, 1 kg, bio, marque…">
+      <div id="qtyRow" hidden>
+        <label for="editNum">Quantité</label>
+        <div class="stepper"><button type="button" class="ghost" id="qMinus">−</button><input id="editNum" type="text" inputmode="decimal" maxlength="8" placeholder="1"><button type="button" class="ghost" id="qPlus">+</button></div>
+        <label for="editPrec">Précision (facultatif)</label>
+        <input id="editPrec" type="text" maxlength="90" placeholder="Ex : kg, bio, la marque…">
+      </div>
       <label for="editCat" id="editCatLabel" hidden>Catégorie</label>
       <select id="editCat" hidden></select>
       <label class="chk" id="editImpRow" hidden><input type="checkbox" id="editImp"> Important (affiché en haut)</label>
@@ -217,6 +227,11 @@
     $("input").placeholder = K.placeholder;
     $("editTitle").textContent = "Modifier";
     $("editNameLabel").textContent = K.itemCap;
+    // Courses : quantité (pavé numérique) et précision séparées.
+    const split = kind === "";
+    $("qtyRow").hidden = !split;
+    $("editQty").hidden = split;
+    $("editQtyLabel").hidden = split;
     $("editQtyLabel").textContent = K.details;
     $("editQty").placeholder = K.detailsHint;
     const sel = $("editCat");
@@ -359,6 +374,9 @@
     editing = i.id;
     $("editName").value = i.name;
     $("editQty").value = i.quantity || "";
+    const [qn, qp] = splitQty(i.quantity || "");
+    $("editNum").value = qn;
+    $("editPrec").value = qp;
     if (kind === "listing") {
       // Listing : « Aucune », les catégories de base et celles déjà utilisées.
       const sel = $("editCat");
@@ -380,7 +398,8 @@
     const name = cap($("editName").value.trim());
     editing = null;
     if (!i || !name) return;
-    save({ ...i, name: name.slice(0, 200), quantity: $("editQty").value.trim().slice(0, 100), aisle: K.cats ? ((kind === "maison" || kind === "listing") && $("editImp").checked ? "!" : "") + $("editCat").value : i.aisle });
+    const qty = kind === "" ? joinQty($("editNum").value, $("editPrec").value) : $("editQty").value.trim();
+    save({ ...i, name: name.slice(0, 200), quantity: qty.slice(0, 100), aisle: K.cats ? ((kind === "maison" || kind === "listing") && $("editImp").checked ? "!" : "") + $("editCat").value : i.aisle });
   });
 
   $("editCat").addEventListener("change", () => {
@@ -394,6 +413,24 @@
     }
     sel.value = n; sel.dataset.prev = n;
   });
+
+  // Quantité « 2 · bio » (comme dans l'application).
+  function splitQty(q) {
+    const m = /^(\d+(?:[.,]\d+)?)(?:\s*·\s*(.*)|\s+(.*))?$/.exec((q || "").trim());
+    return m ? [m[1], (m[2] || m[3] || "").trim()] : ["", (q || "").trim()];
+  }
+  function joinQty(a, b) {
+    a = (a || "").trim(); b = (b || "").trim();
+    return a && b ? a + " · " + b : (a || b);
+  }
+  function stepQty(d) {
+    const v = parseFloat(($("editNum").value || "0").replace(",", ".")) || 0;
+    let n = v + d; if (n < 1) n = d > 0 ? 1 : 0;
+    $("editNum").value = n === 0 ? "" : String(n).replace(".", ",");
+  }
+  $("qMinus").onclick = () => stepQty(-1);
+  $("qPlus").onclick = () => stepQty(1);
+  $("editNum").addEventListener("input", () => { $("editNum").value = $("editNum").value.replace(/[^0-9.,]/g, ""); });
 
   // Nouvel ordre : on redistribue les dates d'ajout existantes (strictement croissantes) dans le nouvel ordre.
   async function reorder(ids, before) {
